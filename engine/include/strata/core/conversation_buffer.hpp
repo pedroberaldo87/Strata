@@ -13,20 +13,42 @@
 #include <utility>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <sys/mman.h>
+#endif
+
 namespace strata::core {
 
 namespace conversation_buffer_detail {
+#if defined(__APPLE__)
+// #9786: libmalloc keeps a freed segment's pages in the process, so the RAM gates do not see an evicted conversation's
+// memory come back.  Segments from this size on are mapped and unmapped here instead.
+constexpr size_t mapped_segment_min = 64 * 1024;
+#endif
 // Where a segment's bytes come from: the process-wide segment pool (STRATA_PARK_SEGPOOL_MIB, conversation_segment_pool.hpp)
-// when one is installed and has a free run for it, else ::operator new as always.  The pool decides by pointer on the way
-// back, so allocate and deallocate always agree.
+// when one is installed and has a free run for it, else ::operator new as always (macOS: mmap from mapped_segment_min on).
+// The pool decides by pointer on the way back and mmap by size, so allocate and deallocate always agree.
 inline void* segment_alloc(size_t bytes) {
     if (SegmentPool* pool = segment_pool())
         if (void* p = pool->allocate(bytes)) return p;
+#if defined(__APPLE__)
+    if (bytes >= mapped_segment_min) {
+        void* p = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) throw std::bad_alloc();
+        return p;
+    }
+#endif
     return ::operator new(bytes);
 }
 inline void segment_free(void* p, size_t bytes) noexcept {
     if (SegmentPool* pool = segment_pool())
         if (pool->deallocate(p, bytes)) return;
+#if defined(__APPLE__)
+    if (bytes >= mapped_segment_min) {
+        ::munmap(p, bytes);
+        return;
+    }
+#endif
     ::operator delete(p);
 }
 }   // namespace conversation_buffer_detail

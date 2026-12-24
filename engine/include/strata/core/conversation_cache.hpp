@@ -31,8 +31,9 @@ namespace strata::core {
 
 /// #5697: hands the memory this process freed back to the system where the C library keeps it in its heap (glibc:
 /// malloc_trim, every arena; freed pages inside the heap are released, not only its top).  MemAvailable, which the
-/// RAM gates read, counts only what was handed back.  False where there is no such call (Windows, macOS, musl: their
-/// allocators return large blocks on free).  Costs a walk over the heap's free chunks: call it when RAM is short.
+/// RAM gates read, counts only what was handed back.  False where there is no such call (Windows, musl: their allocators
+/// return large blocks on free; macOS: libmalloc keeps them, so ConversationBuffer unmaps its own segments, #9786).
+/// Costs a walk over the heap's free chunks: call it when RAM is short.
 inline bool release_free_heap() {
 #if defined(__GLIBC__)
     ::malloc_trim(0);
